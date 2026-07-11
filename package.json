@@ -1,0 +1,56 @@
+{
+  "name": "vision-pro-mcp",
+  "version": "1.3.0",
+  "description": "Lightweight MCP server that gives Claude Code image understanding when the main model is text-only (GLM, DeepSeek, Qwen, etc). Routes images to a separate OpenAI-compatible vision model (Doubao/Qwen-VL/GPT-4V) via describe_image.",
+  "type": "module",
+  "bin": {
+    "visionpro": "src/index.js"
+  },
+  "files": [
+    "src",
+    "VisionPower-Skill",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "build:skill": "node scripts/build-skill.mjs --write",
+    "smoke": "node scripts/smoke.mjs",
+    "test": "node scripts/test.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "skill",
+    "agent-skill",
+    "vision",
+    "ocr",
+    "image-understanding",
+    "claude-code",
+    "claude",
+    "codex",
+    "cursor",
+    "glm",
+    "deepseek",
+    "qwen",
+    "doubao"
+  ],
+  "author": "helalove0812",
+  "license": "MIT",
+  "homepage": "https://github.com/helalove0812-source/vision-pro-mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/helalove0812-source/vision-pro-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/helalove0812-source/vision-pro-mcp/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^4.0.0"
+  }
+}

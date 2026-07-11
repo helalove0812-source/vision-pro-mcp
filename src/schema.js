@@ -1,0 +1,22 @@
+import * as z from 'zod/v4'
+
+// Shared input schema for the describe_image capability. Both front-ends use it:
+// the MCP server (src/index.js) registers `toolInputSchemaShape`, and tests use
+// `toolInputSchema` to keep the Zod object form available for future front-ends.
+
+export const imageSourceSchemaShape = {
+  image_path: z.string().trim().min(1).optional().describe('Absolute path to a local raster image file. Use this when the image is available on disk.'),
+  image_url: z.string().trim().min(1).optional().describe('Public http(s) URL of an image that the configured vision model provider can access.'),
+  image_base64: z.string().trim().min(1).optional().describe('Base64-encoded image data without a data: URI prefix.'),
+  image_mime_type: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp']).optional().describe('MIME type for image_base64. If omitted, VisionPro detects it from image bytes.'),
+}
+
+export const imageSourceSchema = z.object(imageSourceSchemaShape).strict()
+
+export const toolInputSchemaShape = {
+  ...imageSourceSchemaShape,
+  images: z.array(imageSourceSchema).min(1).optional().describe('Ordered list of images to analyze. Use this for multiple images; do not combine it with top-level image fields.'),
+  prompt: z.string().trim().min(1).max(20_000).optional().describe('Specific question or instruction about the image(s). Leave empty for a full description.'),
+}
+
+export const toolInputSchema = z.object(toolInputSchemaShape).strict()

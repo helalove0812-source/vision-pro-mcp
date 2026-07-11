@@ -1,0 +1,31 @@
+# Dependencies (install with `npm install`)
+node_modules/
+
+# Local user config + runtime state (NEVER commit -- may contain API keys)
+config.json
+skill-state.json
+*.local.json
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Test artifacts
+coverage/
+.nyc_output/
+*.lcov
+
+# Misc
+*.pid
+*.seed
+.pnp.*
