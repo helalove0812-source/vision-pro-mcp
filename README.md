@@ -544,7 +544,10 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 
 ## 📄 许可证
 
-[MIT](./LICENSE) © Runhua (VisionPower 原始作者) · © helalove0812 (visionpro 重命名 + rescue-proxy 救生层)
+[MIT](./LICENSE) — 双版权声明：
+
+- © Runhua — `src/` 与 `VisionPower-Skill/`（原 VisionPower 核心与 Skill 形态）
+- © helalove0812 — `rescue-proxy/` 全部代码、README 重写、visionpro 重命名与 suite 打包
 
 <div align="center">
 <sub>如果 VisionPro 套件帮到了你（无论是 MCP 预防层还是 rescue-proxy 救生层），欢迎点个 ⭐ Star。</sub>

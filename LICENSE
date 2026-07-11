@@ -1,6 +1,8 @@
 MIT License
 
-Copyright (c) 2026 Runhua
+Copyright (c) 2026 Runhua (original VisionPower: src/ and VisionPower-Skill/)
+Copyright (c) 2026 helalove0812 (visionpro rebrand, visionpro-suite packaging,
+                                  rescue-proxy/ layer, README rewrite)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
