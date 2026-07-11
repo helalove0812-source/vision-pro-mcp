@@ -1,14 +1,16 @@
 {
-  "name": "vision-pro-mcp",
-  "version": "1.3.0",
-  "description": "Lightweight MCP server that gives Claude Code image understanding when the main model is text-only (GLM, DeepSeek, Qwen, etc). Routes images to a separate OpenAI-compatible vision model (Doubao/Qwen-VL/GPT-4V) via describe_image.",
+  "name": "visionpro-suite",
+  "version": "1.4.0",
+  "description": "VisionPro suite for Claude Code with non-multimodal main models (GLM/DeepSeek/Qwen). Two layers: (1) visionpro MCP server — proactive describe_image tool. (2) rescue-proxy/ — HTTP reverse proxy that auto-recovers 400 'image not supported' errors by routing images through Doubao.",
   "type": "module",
   "bin": {
-    "visionpro": "src/index.js"
+    "visionpro": "src/index.js",
+    "visionpro-rescue-proxy": "rescue-proxy/proxy.js"
   },
   "files": [
     "src",
     "VisionPower-Skill",
+    "rescue-proxy",
     "README.md",
     "README.en.md",
     "LICENSE"
@@ -17,8 +19,13 @@
     "start": "node src/index.js",
     "build:skill": "node scripts/build-skill.mjs --write",
     "smoke": "node scripts/smoke.mjs",
-    "test": "node scripts/test.mjs"
+    "test": "node scripts/test.mjs",
+    "rescue:start": "cd rescue-proxy && ./start.sh",
+    "rescue:test": "cd rescue-proxy && node test/transform.test.mjs"
   },
+  "workspaces": [
+    "rescue-proxy"
+  ],
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -34,17 +41,21 @@
     "glm",
     "deepseek",
     "qwen",
-    "doubao"
+    "doubao",
+    "anthropic",
+    "proxy",
+    "image-rescue",
+    "400-error"
   ],
   "author": "helalove0812",
   "license": "MIT",
-  "homepage": "https://github.com/helalove0812-source/vision-pro-mcp#readme",
+  "homepage": "https://github.com/helalove0812-source/visionpro-suite#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/helalove0812-source/vision-pro-mcp.git"
+    "url": "git+https://github.com/helalove0812-source/visionpro-suite.git"
   },
   "bugs": {
-    "url": "https://github.com/helalove0812-source/vision-pro-mcp/issues"
+    "url": "https://github.com/helalove0812-source/visionpro-suite/issues"
   },
   "engines": {
     "node": ">=18"

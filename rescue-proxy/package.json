@@ -1,0 +1,46 @@
+{
+  "name": "visionpro-rescue-proxy",
+  "version": "0.1.0",
+  "description": "Anthropic-compatible reverse proxy that auto-rescues 400 errors when the main model doesn't support image input. Part of visionpro-suite: sits behind the visionpro MCP server as a second-line defense when images still leak to the API layer. Routes images through Doubao (Volcano Ark) for text descriptions and re-sends.",
+  "type": "module",
+  "bin": {
+    "visionpro-rescue-proxy": "proxy.js"
+  },
+  "scripts": {
+    "start": "node proxy.js",
+    "test": "node test/transform.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.1"
+  },
+  "peerDependencies": {
+    "visionpro-suite": "^1.4.0"
+  },
+  "keywords": [
+    "anthropic",
+    "claude-code",
+    "mcp",
+    "vision",
+    "proxy",
+    "glm",
+    "deepseek",
+    "qwen",
+    "doubao",
+    "image-rescue",
+    "400-error"
+  ],
+  "author": "helalove0812",
+  "license": "MIT",
+  "homepage": "https://github.com/helalove0812-source/visionpro-suite/tree/main/rescue-proxy#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/helalove0812-source/visionpro-suite.git",
+    "directory": "rescue-proxy"
+  },
+  "bugs": {
+    "url": "https://github.com/helalove0812-source/visionpro-suite/issues"
+  }
+}

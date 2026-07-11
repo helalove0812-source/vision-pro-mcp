@@ -1,17 +1,48 @@
 <div align="center">
 
-# 👁️ VisionPower
+# 👁️ VisionPro Suite
 
-**给你的 AI Agent 装上眼睛 —— 一个轻量、安全、即插即用的图片理解能力，同时支持 MCP 与 Skill 两种接入形态。**
+**给非多模态主模型（GLM-4.5/5.2 · DeepSeek · Qwen 等）配 Claude Code 用的视觉能力套件：MCP 预防层 + 反代救生层两道防线。**
 
 [![English](https://img.shields.io/badge/Language-English-blue)](./README.en.md)
-[![npm](https://img.shields.io/npm/v/visionpower)](https://www.npmjs.com/package/visionpower)
-[![license](https://img.shields.io/npm/l/visionpower)](./LICENSE)
-[![node](https://img.shields.io/node/v/visionpower)](https://nodejs.org)
+[![npm](https://img.shields.io/npm/v/visionpro-suite)](https://www.npmjs.com/package/visionpro-suite)
+[![license](https://img.shields.io/npm/l/visionpro-suite)](./LICENSE)
+[![node](https://img.shields.io/node/v/visionpro-suite)](https://nodejs.org)
 
 </div>
 
-VisionPower 让 Codex、Claude Desktop、Cursor、Cline、Cherry Studio 等 Agent 获得**识别图片内容、读取截图文字（OCR）、解读图表、按顺序分析多张图片**的能力。
+> 原 `visionpower` 已重命名为 `visionpro`；本仓库是 **visionpro 套件**，包含两层防御：
+>
+> - **MCP 预防层**（`src/` + `VisionPower-Skill/`）—— 给 Agent 装上 `describe_image` 工具，主模型**主动**把图片转成文字描述再喂给 LLM。99% 的场景在这里就被挡住了。
+> - **救生层**（`rescue-proxy/`）—— 偶尔有图漏过 hook（MCP/WebFetch/Bash 内联 base64、subagent 转述、system prompt 贴图），到了 API 层被 GLM/DeepSeek/Qwen 返回 `400 this model does not support image input`，整个 session 死循环。救生代理自动检测 400、调 Doubao 描述图、把图块替换成文字、重新发请求——session 救回，下一轮就走 pass-through。
+
+## 什么时候用哪一层
+
+| 情况 | 用哪一层 | 为什么 |
+| --- | --- | --- |
+| Claude Code 配多模态模型（Claude Sonnet/Opus、GPT-4o、本地 Qwen3-VL 等） | **都不需要** | 模型自己支持图 |
+| 非多模态主模型（GLM-4.5/5.2、DeepSeek、Qwen-Text 等），想用 Claude Code | **MCP 预防层**（必装） | 主动挡 99% 的图 |
+| MCP 装了但偶尔撞 400 死循环（subagent 转述图、web fetch 内联图、system prompt 贴图） | **MCP + 救生代理**（都装） | 救生层兜住漏网的 |
+| 非多模态主模型 + 严格零图片策略 | **MCP + 救生代理 + hook 三件套** | 救生层是最后一道 |
+
+## 本仓库结构
+
+```
+vision-pro-mcp/
+├── src/                    # 预防层：MCP server（describe_image 工具）
+├── VisionPower-Skill/      # 预防层：Skill 形态（零依赖脚本）
+└── rescue-proxy/           # 救生层：HTTP 反代，自动救 400 image-not-supported
+```
+
+**两层的联系**：救生代理复用 `VISIONPRO_*` 环境变量调同一个视觉模型（默认 Doubao `doubao-seed-2.0-pro`），配置只写一次。
+
+---
+
+# 👁️ VisionPro（原 VisionPower）
+
+**给你的 AI Agent 装上眼睛 —— 一个轻量、安全、即插即用的图片理解能力，同时支持 MCP 与 Skill 两种接入形态。**
+
+VisionPro 让 Codex、Claude Desktop、Cursor、Cline、Cherry Studio 等 Agent 获得**识别图片内容、读取截图文字（OCR）、解读图表、按顺序分析多张图片**的能力。
 
 它**不绑定任何模型**：默认走阿里云百炼 / DashScope 的 Qwen-VL（OpenAI-compatible 接口），也可通过模型名和 Base URL 配置切换到 GPT-4o 或任何兼容 OpenAI `/chat/completions` 视觉输入的服务。同一套内核提供**两种接入形态**——[MCP](#作为-mcp-使用) 和 [Skill](#作为-skill-使用)，按你的 Agent 能力任选其一或都装。
 
@@ -407,6 +438,78 @@ npm start        # 直接以 stdio 启动 MCP server
 
 ---
 
+# 🚑 救生层：rescue-proxy/
+
+> **一句话定位**：当主模型是 GLM/DeepSeek/Qwen 等**不支持图**的模型，MCP 预防层偶尔被绕过、图漏到 API 层，session 死循环——这个反代**自动**救回来。
+
+## 它解决什么
+
+实测场景：你用 `glm-5.2:cloud` 配 Claude Code。MCP 描述了 99% 的图，但有 4 类图**绕不开 hook**：
+
+1. 用户用 `Ctrl+V` 粘贴截图（直接进 user message）
+2. `WebFetch` / `Bash` 工具输出里内联的 base64（`data:image/png;base64,...`）
+3. Subagent 转述时把图当作上下文塞回去
+4. `system` prompt 里贴的图（`messages[0].role: "system"`）
+
+这些图到了 API 层，`glm-5.2` 返回 `400 this model does not support image input`。**conversation history 已含图数据**——session 后续每条消息都带这些图，反复 400，"重启也没用"。
+
+## 它怎么救
+
+本地起一个 Node HTTP 反向代理（默认 `127.0.0.1:8787`），Claude Code 通过 `ANTHROPIC_BASE_URL` 指向它。代理对**所有请求 pass-through**（含 SSE 流式），只在收到上游 `400` + 错误信息含 `image`/`unsupported media` 时**自动**：
+
+1. 扫请求体所有 `type: "image"` content block（含 `tool_result` 嵌套）
+2. 调 Doubao（`doubao-seed-2.0-pro`）对每张图拿描述
+3. 把 image block 替换为 `{"type":"text","text":"<图片描述>"}`，**保留 `cache_control`** 以维持提示缓存
+4. 重新 POST 上游，响应透传
+
+下一轮请求（conversation history 已无图）走 pass-through，session 救回。
+
+## 装与跑
+
+```bash
+# 一次性准备
+cd rescue-proxy
+npm install --prefer-offline
+
+# 启动（默认监听 127.0.0.1:8787，写 pid 到 /tmp/visionpro-rescue-proxy.pid）
+./start.sh
+# 或前台跑看日志：
+node proxy.js
+
+# 测试（7 个 transform 单元测 + 4 个端到端 fake-upstream 测）
+npm test
+```
+
+代理读 `VISIONPRO_API_KEY` / `VISIONPRO_BASE_URL` / `VISIONPRO_MODEL`（与 MCP 同一份配置）。
+
+## 接 Claude Code
+
+`~/.bashrc` 末尾加：
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
+```
+
+新开终端 `source ~/.bashrc && claude`，所有 session 自动走代理。代理死掉时 `ANTHROPIC_BASE_URL` 仍然指向 8787——claude 拿不到响应就报错，但**不会污染 conversation history**（错的请求是代理层的事，不是上游层）。
+
+## 不改动的部分
+
+- ✅ **透传所有 headers**：`anthropic-beta`（含 `claude-code-20250219,interleaved-thinking-2025-05-14,...`）、`anthropic-version`、`x-api-key`、`Authorization`、`x-stainless-*`、`x-claude-code-session-id`
+- ✅ **透传 `cache_control`**：替换 image → text 时保留原 `cache_control` 字段，破坏 prompt caching 才是真灾难
+- ✅ **`system` 字段原样透传**：`glm-5.2` 把 system 当 `messages[0].role: "system"`，代理不"修复"成官方格式
+- ✅ **SSE 流式**：`stream: true` 时上游返回 `text/event-stream`，代理保持 `Transfer-Encoding: chunked` + `Content-Type: text/event-stream`，逐 chunk 透传
+- ✅ **`tool_result` 嵌套扫描**：Read 图片、Read `.ipynb` cell output 会在 `messages[].content[].content[]` 里放图，递归扫
+
+## 限制（务必知道）
+
+- **替换有损**：图片 → 文字描述，OCR 准、复杂图描述可能漏细节。预防层（MCP 描述）能拿到更好的描述——救生层是**最后一道**。
+- **doubao 失败时**：返回原 400 给你，不静默吞错。日志里会标 `[rescue] doubao failed: <reason>`。
+- **非图片 400 不触发救生**：必须是 `image`/`unsupported media` 等关键字。`rate limit`、`context length` 等其他 400 原样回传。
+
+详细看 [`rescue-proxy/README.md`](./rescue-proxy/README.md)。
+
+---
+
 ## ❓ 常见问题
 
 <details>
@@ -441,8 +544,8 @@ npm start        # 直接以 stdio 启动 MCP server
 
 ## 📄 许可证
 
-[MIT](./LICENSE) © Runhua
+[MIT](./LICENSE) © Runhua (VisionPower 原始作者) · © helalove0812 (visionpro 重命名 + rescue-proxy 救生层)
 
 <div align="center">
-<sub>如果 VisionPower 帮到了你，欢迎点个 ⭐ Star。</sub>
+<sub>如果 VisionPro 套件帮到了你（无论是 MCP 预防层还是 rescue-proxy 救生层），欢迎点个 ⭐ Star。</sub>
 </div>
