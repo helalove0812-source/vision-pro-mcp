@@ -5,6 +5,9 @@ node_modules/
 config.json
 skill-state.json
 *.local.json
+.env
+.env.*
+!*.env.example
 
 # Logs
 *.log
