@@ -480,7 +480,7 @@ node proxy.js
 npm test
 ```
 
-代理读 `VISIONPRO_API_KEY` / `VISIONPRO_BASE_URL` / `VISIONPRO_MODEL`（与 MCP 同一份配置）。
+`./start.sh` 默认**常驻守护**（进程崩了自动重启）。代理读 `VISIONPRO_API_KEY` / `VISIONPRO_BASE_URL` / `VISIONPRO_MODEL`（与 MCP 同一份配置）；`UPSTREAM_URL` 留空时会从启动时的 `ANTHROPIC_BASE_URL` **自动探测**上游（指向自己则跳过），所以别人下载后只要 `export ANTHROPIC_BASE_URL=<你的真实网关>` 再 `./start.sh` 即可，不必手填上游。
 
 ## 接 Claude Code
 
@@ -490,7 +490,7 @@ npm test
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 ```
 
-新开终端 `source ~/.bashrc && claude`，所有 session 自动走代理。代理死掉时 `ANTHROPIC_BASE_URL` 仍然指向 8787——claude 拿不到响应就报错，但**不会污染 conversation history**（错的请求是代理层的事，不是上游层）。
+新开终端 `source ~/.bashrc && claude`，所有 session 自动走代理。**注意：代理死掉 = Claude Code 全坏**（`ANTHROPIC_BASE_URL` 还指着 8787，每个请求都 connection refused）。`start.sh` 的守护重启能自愈崩溃；要开机自启建议挂 launchd/pm2。即便代理挂了也**不会污染 conversation history**——错的请求是代理层的事，不是上游层。
 
 ## 不改动的部分
 
@@ -507,6 +507,27 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 - **非图片 400 不触发救生**：必须是 `image`/`unsupported media` 等关键字。`rate limit`、`context length` 等其他 400 原样回传。
 
 详细看 [`rescue-proxy/README.md`](./rescue-proxy/README.md)。
+
+---
+
+# 🧰 离线救生层：repair/
+
+> **一句话定位**：救生代理没在跑（或视觉后端不可用）、会话已经被 image block 毒化卡死时，事后**手动**外科手术式修复 transcript。
+
+Read 读 PDF/图片会把页面渲染成 `{type:"image"}` 写进会话历史。纯文本主模型此后每轮都带着这个 image block → 全部 400 → 卡死。`/clear` 丢上下文、`/compact` 重发图片又 400。Claude Code 的 hook 没有「API 返回 400」事件，**不能自动触发**，所以这一层是手动的。
+
+```bash
+# 一次性：把脚本软链到 ~/.claude/hooks/，方便从任何目录调用
+./install.sh
+
+# 用法
+python3 ~/.claude/hooks/visionpower_repair.py --scan                       # 只报告
+python3 ~/.claude/hooks/visionpower_repair.py --auto --cwd "$(pwd)"        # 修当前项目最近的中毒会话
+python3 ~/.claude/hooks/visionpower_repair.py --auto --cwd "$(pwd)" --dry-run  # 先看不动
+python3 ~/.claude/hooks/visionpower_repair.py <session.jsonl>              # 修指定会话
+```
+
+修复后退出卡死的 Claude Code 实例，再 `claude --resume <sessionId>` 即可带着完整上下文继续。每次修复自动备份 `.bak.*`。详细看 [`repair/README.md`](./repair/README.md)。
 
 ---
 

@@ -33,7 +33,9 @@ cp .env.example .env  # edit VISIONPRO_API_KEY
 ./start.sh
 ```
 
-`start.sh` launches in the background, writes pid to `/tmp/visionpro-proxy.pid`, logs to `proxy.log`. Re-running it kills the previous instance.
+`start.sh` launches in the background **supervised** (auto-restarts if the node process crashes), writes the supervisor pid to `/tmp/visionpro-proxy.pid`, logs to `proxy.log`. Re-running it kills the previous instance + its child. Set `SUPERVISE=0` for the old one-shot behaviour.
+
+> **Proxy down = Claude Code down.** Because Claude Code points `ANTHROPIC_BASE_URL` at this proxy, if the proxy isn't listening every request fails with a connection error. The supervised `start.sh` makes a crash self-heal; for production-like uptime run it under launchd/pm2/systemd so it also starts on boot.
 
 ## Configuration
 
@@ -43,11 +45,14 @@ cp .env.example .env  # edit VISIONPRO_API_KEY
 |---|---|---|
 | `PORT` | `8787` | proxy listen port |
 | `HOST` | `127.0.0.1` | only bind localhost (security) |
-| `UPSTREAM_URL` | `https://api.anthropic.com` | the real API; set this to your router (e.g. glm-5.2 cloud) |
+| `UPSTREAM_URL` | auto, then `https://api.anthropic.com` | where to forward `/v1/*`. **Auto-detected from `ANTHROPIC_BASE_URL`** if it points somewhere other than the proxy itself; set explicitly to override (e.g. `http://127.0.0.1:11434` for local Ollama, or your GLM router). A path prefix is preserved. |
 | `VISIONPRO_API_KEY` | (none) | Doubao/Ark key — required for rescue |
 | `VISIONPRO_BASE_URL` | `https://ark.cn-beijing.volces.com/api/coding/v3` | any OpenAI-compatible vision endpoint |
 | `VISIONPRO_MODEL` | `doubao-seed-2.0-pro` | e.g. `qwen-vl-plus`, `gpt-4o-mini` |
-| `DOUBAO_TIMEOUT_MS` | `30000` | per-image timeout |
+| `DOUBAO_TIMEOUT_MS` | `30000` | per-image vision call timeout |
+| `UPSTREAM_TIMEOUT_MS` | `180000` | idle timeout on the upstream connection — reset on every chunk, so long streams are never cut, only a stalled connection aborts. `0` disables. |
+| `BODY_LIMIT_MB` | `200` | max request body the proxy accepts (multi-page PDFs are big) |
+| `REQUIRE_UPSTREAM_UP` | `false` | if `true`, refuse to start when the upstream is unreachable (fail fast) |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 
 If you've already configured the [visionpro MCP server](https://github.com/helalove0812-source/vision-pro-mcp), the proxy reuses the same `~/.visionpro/config.json` — no extra setup needed.
@@ -70,14 +75,14 @@ To verify: `curl -s http://127.0.0.1:8787/health` returns `{"ok":true}`.
 - `cache_control` on each replaced block — your prompt cache hit rate is preserved
 - `system` field (if any) and all `messages[].content[]` order
 - Non-image content blocks untouched
-- SSE streaming responses (image-rescue only kicks in for non-stream 400; SSE errors pass through unchanged)
+- SSE streaming: normal streams pass through chunk-by-chunk; if the first SSE event is an `event: error` image-unsupported chunk, the proxy rescues (describes images, re-sends) instead of passing the error through
 
 ## What it does NOT do
 
 - It does not modify the request if upstream returns success (zero overhead on the happy path)
-- It does not rescue SSE-stream 400 errors (out of scope; the 400-image case is always non-stream because Anthropic validates images upfront)
 - It does not edit prompt content — only image blocks are replaced
 - It does not auto-fall-back if Doubao is down. The rescue path will replace images with `[图片描述失败: ...]` placeholders and the main model will know
+- It does not (yet) auto-clean poisoned transcripts. Each turn re-sends history, so an image in history re-triggers rescue every turn until the history is cleaned — use the offline `repair/` tool for that, or run with `REQUIRE_UPSTREAM_UP` + a supervisor for resilience. (An in-proxy auto-repair using the `x-claude-code-session-id` header is feasible but not enabled by default.)
 
 ## Testing
 

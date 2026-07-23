@@ -19,9 +19,15 @@
   python3 visionpower_repair.py <session.jsonl>   # 修复指定会话
   python3 visionpower_repair.py --auto            # 自动找最近一个含 image block 的会话并修复
   python3 visionpower_repair.py --auto --dry-run  # 找到但只报告不改
+  python3 visionpower_repair.py --auto --cwd /abs/path   # 只在该 cwd 对应的 project 里找,避免修错会话
+  python3 visionpower_repair.py --scan --project -Users-me-proj   # 限定某个 encoded project 目录
 
 注意:修复的是磁盘上的历史文件。Claude Code 在内存里持有当前会话,所以
 正在运行的那个卡死实例要先退出,再 --resume 才会加载修复后的历史。
+
+触发方式:本脚本是**手动**离线救援(会话卡死后你另开终端运行)。Claude Code
+的 hook 没有 "API 返回 400" 事件,无法自动触发;在线实时救生靠 rescue-proxy。
+可以用根目录 install.sh 把本脚本软链到 ~/.claude/hooks/visionpower_repair.py 方便调用。
 """
 from __future__ import annotations
 
@@ -106,8 +112,29 @@ def repair_file(path: Path, dry_run: bool = False) -> tuple[int, int]:
     return total, stripped
 
 
-def iter_session_files():
+def encode_project_dir(cwd: str) -> str:
+    """Encode a cwd path the way Claude Code names project transcript dirs:
+    absolute path with path separators replaced by '-'. e.g.
+    /Users/me/proj -> -Users-me-proj"""
+    return cwd.replace("\\", "/").rstrip("/").replace("/", "-")
+
+
+def iter_session_files(project: str | None = None):
+    """Yield session .jsonl files. If `project` is given (an encoded project
+    dir name, or a raw cwd path), restrict to that one project folder -- so
+    --auto doesn't accidentally repair a session from a different project."""
     if not PROJECTS_ROOT.exists():
+        return
+    if project:
+        # If it looks like a filesystem path (absolute, or it exists), treat
+        # it as a raw cwd and encode it into a project dir name. Otherwise
+        # assume it's already an encoded project dir name.
+        p = Path(project).expanduser()
+        if p.is_absolute() or p.exists():
+            project = encode_project_dir(str(p.resolve()))
+        proj = PROJECTS_ROOT / project
+        if proj.is_dir():
+            yield from proj.glob("*.jsonl")
         return
     for proj in PROJECTS_ROOT.iterdir():
         if not proj.is_dir():
@@ -124,9 +151,9 @@ def count_images(path: Path) -> int:
     return txt.count('"type":"image"') + txt.count('"type": "image"')
 
 
-def cmd_scan() -> int:
+def cmd_scan(project: str | None = None) -> int:
     rows = []
-    for f in iter_session_files():
+    for f in iter_session_files(project):
         n = count_images(f)
         if n:
             rows.append((f.stat().st_mtime, n, f))
@@ -137,18 +164,20 @@ def cmd_scan() -> int:
     print(f"{'image块数':>8}  {'会话文件'}")
     for _, n, f in rows:
         print(f"{n:>8}  {f}")
-    print(f"\n共 {len(rows)} 个会话含 image block。修复:visionpower_repair.py <文件> 或 --auto")
+    scope = f" (project={project})" if project else ""
+    print(f"\n共 {len(rows)} 个会话含 image block{scope}。修复:visionpower_repair.py <文件> 或 --auto [--cwd <path>]")
     return 0
 
 
-def cmd_auto(dry_run: bool) -> int:
-    cand = [(f.stat().st_mtime, f) for f in iter_session_files() if count_images(f) > 0]
+def cmd_auto(dry_run: bool, project: str | None = None) -> int:
+    cand = [(f.stat().st_mtime, f) for f in iter_session_files(project) if count_images(f) > 0]
     if not cand:
         print("没有发现含 image block 的会话,无需修复。")
         return 0
     cand.sort(reverse=True)
     _, target = cand[0]
-    print(f"目标会话(最近修改、含 image block):\n  {target}\n")
+    scope = f" (project={project})" if project else ""
+    print(f"目标会话(最近修改、含 image block{scope}):\n  {target}\n")
     return repair_and_report(target, dry_run=dry_run)
 
 
@@ -171,15 +200,28 @@ def repair_and_report(path: Path, dry_run: bool = False) -> int:
     return 0 if after == 0 else 1
 
 
+def _opt_value(args, name):
+    """Return the value of a --name <value> option from args, or None."""
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+
 def main() -> int:
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return 0
+    # --project <encoded-dir-or-cwd> and --cwd <path> both restrict scope to
+    # one Claude Code project, so --auto targets the session you actually
+    # care about instead of the globally most-recent one.
+    project = _opt_value(args, "--project") or _opt_value(args, "--cwd")
     if args[0] == "--scan":
-        return cmd_scan()
+        return cmd_scan(project=project)
     if args[0] == "--auto":
-        return cmd_auto(dry_run="--dry-run" in args)
+        return cmd_auto(dry_run="--dry-run" in args, project=project)
     path = Path(args[0]).expanduser().resolve()
     if not path.exists():
         print(f"找不到文件: {path}", file=sys.stderr)

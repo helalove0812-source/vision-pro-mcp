@@ -4,11 +4,13 @@
 // No external deps. Mocks the doubao client so tests are offline.
 
 import assert from 'node:assert/strict';
-import { mock } from 'node:test';
-import { findImageBlocks, countImages, replaceImagesWithDescriptions, isImageUnsupported400 } from '../src/transform.js';
+import { findImageBlocks, countImages, replaceImagesWithDescriptions, isImageUnsupported400, isImageUnsupportedMessage } from '../src/transform.js';
 import { describeImage as realDescribeImage } from '../src/doubao.js';
 
-const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+// A real 16x16 PNG (>= vision model's 14px minimum) for describe-path tests.
+const PNG_16x16_B64 = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAAD/////AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Af////8AAAAASUVORP///80=';
+// A 1x1 PNG (below the 14px minimum) for the skip-too-small test.
+const PNG_1x1_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 function makeUserMessageWithImage() {
   return {
@@ -18,7 +20,7 @@ function makeUserMessageWithImage() {
         role: 'user',
         content: [
           { type: 'text', text: '看看这张图' },
-          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_B64 } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_16x16_B64 } },
         ],
       },
     ],
@@ -48,7 +50,7 @@ function makeToolResultWithImage() {
             tool_use_id: 'toolu_1',
             content: [
               { type: 'text', text: 'cell 0' },
-              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_B64 } },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_16x16_B64 } },
             ],
           },
         ],
@@ -64,9 +66,9 @@ function makeMultiImageWithCacheControl() {
       {
         role: 'user',
         content: [
-          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_B64 }, cache_control: { type: 'ephemeral' } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_16x16_B64 }, cache_control: { type: 'ephemeral' } },
           { type: 'text', text: 'compare', cache_control: { type: 'ephemeral' } },
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: PNG_B64 } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: PNG_16x16_B64 } },
         ],
       },
     ],
@@ -84,7 +86,7 @@ assert.equal(countImages(null), 0, 'null body');
 
 console.log('OK   findImageBlocks basic cases');
 
-// --- isImageUnsupported400 ---
+// --- isImageUnsupported400 / isImageUnsupportedMessage ---
 
 assert.equal(isImageUnsupported400(400, { error: { message: 'this model does not support image input' } }), true, 'glm-style message');
 assert.equal(isImageUnsupported400(400, { error: { message: 'Image input not supported' } }), true, 'case insensitive');
@@ -93,7 +95,13 @@ assert.equal(isImageUnsupported400(400, { error: { message: 'rate limited' } }),
 assert.equal(isImageUnsupported400(500, { error: { message: 'image' } }), false, '500 not matched');
 assert.equal(isImageUnsupported400(400, null), false, 'null body');
 
-console.log('OK   isImageUnsupported400 pattern matching');
+// Message-only variant (used for SSE event:error payloads that carry no status)
+assert.equal(isImageUnsupportedMessage({ error: { message: 'this model does not support image input' } }), true, 'message: glm-style');
+assert.equal(isImageUnsupportedMessage({ type: 'error', error: { message: 'unsupported media type: image' } }), true, 'message: sse error shape');
+assert.equal(isImageUnsupportedMessage({ error: { message: 'rate limited' } }), false, 'message: non-image');
+assert.equal(isImageUnsupportedMessage(null), false, 'message: null');
+
+console.log('OK   isImageUnsupported400 / isImageUnsupportedMessage pattern matching');
 
 // --- replaceImagesWithDescriptions with mocked doubao ---
 //
@@ -102,6 +110,8 @@ console.log('OK   isImageUnsupported400 pattern matching');
 
 const SUCCESS = () => Promise.resolve('mocked image description');
 const FAIL = () => Promise.reject(new Error('doubao down'));
+// Detects whether the vision client was actually called.
+const COUNTING = (() => { let calls = 0; return { fn: () => { calls++; return Promise.resolve('desc ' + calls); }, calls: () => calls }; })();
 
 {
   const body = makeUserMessageWithImage();
@@ -151,6 +161,26 @@ const FAIL = () => Promise.reject(new Error('doubao down'));
   const { replaced } = await replaceImagesWithDescriptions(body, undefined, SUCCESS);
   assert.equal(replaced, 0, 'no images, no replacements');
   console.log('OK   replaceImages: no images, no-op');
+}
+
+// --- skip-too-small: a 1x1 image must NOT call doubao, must become a placeholder ---
+{
+  const body = {
+    model: 'glm-5.2:cloud',
+    messages: [
+      { role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_1x1_B64 } },
+      ] },
+    ],
+  };
+  const { replaced, skipped, errors } = await replaceImagesWithDescriptions(body, undefined, COUNTING.fn);
+  assert.equal(COUNTING.calls(), 0, 'doubao not called for sub-min image');
+  assert.equal(replaced, 0, 'too-small not counted as replaced');
+  assert.equal(skipped, 1, 'counted as skipped');
+  assert.equal(errors.length, 0, 'not an error');
+  assert.equal(body.messages[0].content[0].type, 'text', 'replaced with placeholder text');
+  assert.match(body.messages[0].content[0].text, /跳过|placeholder|太小|像素/i);
+  console.log('OK   replaceImages: skip 1x1 (no doubao call, placeholder)');
 }
 
 console.log('\nAll transform tests passed.');

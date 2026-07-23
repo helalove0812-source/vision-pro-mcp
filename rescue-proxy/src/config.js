@@ -51,15 +51,48 @@ function pick(...keys) {
   return undefined;
 }
 
+// Resolve the host/port first so upstream auto-detect can guard against
+// pointing at itself (which would make the proxy loop into itself).
+const port = parseInt(pick('PORT') || '8787', 10);
+const host = pick('HOST') || '127.0.0.1';
+
+// Auto-detect the real upstream from ANTHROPIC_BASE_URL. This is what makes
+// the proxy work out-of-the-box for a fresh downloader: Claude Code points at
+// the proxy via ANTHROPIC_BASE_URL, but the *original* value the user had
+// (before wrapping it) often still lives in their shell / launch env. If we
+// can see it and it isn't us, forward there. Returns null when not usable.
+function detectUpstreamFromEnv(selfHost, selfPort) {
+  const abu = process.env.ANTHROPIC_BASE_URL;
+  if (!abu) return null;
+  let u;
+  try {
+    u = new URL(abu);
+  } catch {
+    return null;
+  }
+  // Guard self-loop: if ANTHROPIC_BASE_URL points at this very proxy, using it
+  // as upstream would make us call ourselves forever. Skip it.
+  const sameHost = u.hostname === selfHost || u.hostname === 'localhost';
+  const samePort = Number(u.port || (u.protocol === 'https:' ? 443 : 80)) === selfPort;
+  if (sameHost && samePort) return null;
+  // Preserve any path prefix (e.g. https://gw.example.com/api/anthropic) so
+  // the appended /v1/messages lands correctly. Strip trailing slash.
+  return (u.origin + u.pathname).replace(/\/+$/, '');
+}
+
+const explicitUpstream = pick('UPSTREAM_URL');
+const detectedUpstream = detectUpstreamFromEnv(host, port);
+const DEFAULT_UPSTREAM = 'https://api.anthropic.com';
+// Precedence: explicit UPSTREAM_URL (env/.env/config.json) > auto-detect from
+// ANTHROPIC_BASE_URL > Anthropic default.
+const upstreamUrl = (explicitUpstream && explicitUpstream.replace(/\/+$/, '')) || detectedUpstream || DEFAULT_UPSTREAM;
+const upstreamSource = explicitUpstream ? 'explicit (UPSTREAM_URL)' : detectedUpstream ? 'auto (ANTHROPIC_BASE_URL)' : 'default (api.anthropic.com)';
+
 export const config = {
-  port: parseInt(pick('PORT') || '8787', 10),
-  host: pick('HOST') || '127.0.0.1',
-  upstreamUrl:
-    pick('UPSTREAM_URL') ||
-    // Auto-derive: if user is currently using the proxy itself, we look at
-    // ANTHROPIC_BASE_URL minus the proxy host. Since this proxy IS the
-    // base URL when running, we default to the real Anthropic endpoint.
-    'https://api.anthropic.com',
+  port,
+  host,
+  upstreamUrl,
+  upstreamSource,
   doubao: {
     apiKey: pick('VISIONPRO_API_KEY'),
     baseUrl: pick('VISIONPRO_BASE_URL') || 'https://ark.cn-beijing.volces.com/api/coding/v3',
@@ -67,7 +100,17 @@ export const config = {
   },
   timeouts: {
     doubaoMs: parseInt(pick('DOUBAO_TIMEOUT_MS') || '30000', 10),
+    // Idle timeout for the upstream connection: reset on every chunk received,
+    // so a long but steadily-streaming response is never cut, while a stalled
+    // connection aborts after this many ms of total silence. NOT a total-time
+    // cap. Set 0 to disable.
+    upstreamMs: parseInt(pick('UPSTREAM_TIMEOUT_MS') || '180000', 10),
   },
+  bodyLimitMb: parseInt(pick('BODY_LIMIT_MB') || '200', 10),
+  // On startup, probe the upstream with a tiny request and refuse to listen if
+  // it's unreachable. Safe default off (just warn) so a momentary upstream
+  // hiccup doesn't lock you out of starting the proxy at all.
+  requireUpstreamUp: String(pick('REQUIRE_UPSTREAM_UP') || 'false').toLowerCase() === 'true',
   maxImageBytes: parseInt(pick('MAX_IMAGE_BYTES') || '10485760', 10),
   logLevel: pick('LOG_LEVEL') || 'info',
 };
