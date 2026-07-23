@@ -45,11 +45,15 @@ PORT="${PORT:-8787}"
 HOST="${HOST:-127.0.0.1}"
 SUPERVISE="${SUPERVISE:-1}"
 
-# Supervisor: restart node whenever it exits. The supervisor itself is the
-# pid we record, so "stop" kills the loop and its child together.
+# Supervisor: restart node whenever it exits. The supervisor itself is the pid
+# we record, so "stop" (kill <supervisor>) traps TERM/INT, kills the node
+# child, and exits -- no orphaned node holding the port.
 supervise_loop() {
+  trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
   while true; do
-    node proxy.js
+    node proxy.js &
+    child=$!
+    wait "$child" || true
     rc=$?
     echo "[supervisor] proxy exited rc=$rc; restarting in 1s ($(date -Iseconds 2>/dev/null || date))" >&2
     sleep 1
@@ -57,7 +61,6 @@ supervise_loop() {
 }
 
 if [ "$SUPERVISE" = "1" ]; then
-  # Run the supervisor function in a subshell so we can capture its pid.
   nohup bash -c "$(declare -f supervise_loop); PORT='$PORT' HOST='$HOST' supervise_loop" >> "$LOG" 2>&1 &
 else
   nohup env PORT="$PORT" HOST="$HOST" node proxy.js >> "$LOG" 2>&1 &
